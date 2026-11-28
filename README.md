@@ -275,6 +275,10 @@ new SwiperOptions { CssMode = true }                        // wheel and trackpa
 new SwiperOptions { CssMode = true, Mousewheel = false }    // Swiper's own: every wheel event steps one page
 ```
 
+With `AutoHeight`, a cssMode slider takes its new height once the browser's scroll has come to rest, not halfway through a swipe. WebKit re-runs a running scroll snap when the scroll container changes size, so a height written mid-scroll made a released swipe on an iPhone fly past its slide and jump back, or stop between two slides. The wrapper's own programmatic moves suspend scroll-snap, so the track still follows those as they run.
+
+A cssMode slider also ends the slow finish iOS gives a released swipe. The browser's scroll snap creeps through its last few pixels for about 200 ms after the slider already looks still, and a glide that runs into an end of the track bounces back the same way. A touch in that window goes to the still-moving slider, so a quick second swipe meant for a scroller nested in a slide - or for the slider around it - moves this one instead. Once a glide a finger started is within 8 px of where it comes to rest and barely moving, the wrapper writes that position: a snap point, or for a free-mode slider an end of the track. That is a single step of at most 8 px at the end of the glide; a fling, a free glide stopping mid-track, a wheel and a trackpad are left alone.
+
 ### `ResizeObserver` and `A11y.ScrollOnFocus` can undo a move you just made
 
 Both of these Swiper behaviours end by re-anchoring onto the index Swiper is currently holding, and both are deferred by a frame. When your code moves the slider during the same interaction that triggered one of them, the correction is scheduled with the *pre-move* index, lands after your move, and silently undoes it.

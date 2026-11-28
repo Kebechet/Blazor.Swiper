@@ -16,6 +16,10 @@ import {
     isSwiperTakingOver,
     isWheelIgnoredBySwiper,
     isMoveTurnedDown,
+    shouldHoldAutoHeight,
+    restingPoints,
+    nearestRestingPoint,
+    isScrollTail,
     snapTypeToHandBack,
     isInitPhaseEvent,
     isHighFrequencyEvent,
@@ -387,6 +391,82 @@ test("SnapTypeToHandBack_StylesheetOrHostValue_IsKept", () => {
     assert.equal(snapTypeToHandBack(""), "");
     assert.equal(snapTypeToHandBack("x proximity"), "x proximity");
     assert.equal(snapTypeToHandBack("x mandatory"), "x mandatory");
+});
+
+test("ShouldHoldAutoHeight_BrowserScrollingACssModeSlider_Holds", () => {
+    // A height written while the browser's snap runs makes WebKit fling the slider past its slide.
+    assert.equal(shouldHoldAutoHeight({ isCssMode: true, isScrolling: true, isHostMoveRunning: false }), true);
+});
+
+test("ShouldHoldAutoHeight_CssModeSliderAtRest_MeasuresAtOnce", () => {
+    assert.equal(shouldHoldAutoHeight({ isCssMode: true, isScrolling: false, isHostMoveRunning: false }), false);
+});
+
+test("ShouldHoldAutoHeight_TheWrappersOwnMove_MeasuresAtOnce", () => {
+    // The move suspends scroll-snap and writes the offset itself, so there is no snap to re-run.
+    assert.equal(shouldHoldAutoHeight({ isCssMode: true, isScrolling: true, isHostMoveRunning: true }), false);
+});
+
+test("ShouldHoldAutoHeight_TransformDrivenSlider_MeasuresAtOnce", () => {
+    // Without cssMode the wrapper is a transformed track, not a scroll container.
+    assert.equal(shouldHoldAutoHeight({ isCssMode: false, isScrolling: true, isHostMoveRunning: false }), false);
+});
+
+test("RestingPoints_SnappingSlider_AreItsSnapPoints", () => {
+    assert.deepEqual(restingPoints(true, [0, 140, 280], 1010), [0, 140, 280]);
+});
+
+test("RestingPoints_FreeModeSlider_AreTheTwoEndsOfTheTrack", () => {
+    // A free glide stops anywhere; only at the ends, where it bounces back, does it have a tail to end.
+    assert.deepEqual(restingPoints(false, [0, 140, 280], 1010), [0, 1010]);
+});
+
+test("NearestRestingPoint_BetweenTwoSlides_IsTheCloserOne", () => {
+    assert.equal(nearestRestingPoint(405, [0, 406, 812], 812), 406);
+    assert.equal(nearestRestingPoint(150, [0, 406, 812], 812), 0);
+});
+
+test("NearestRestingPoint_GridPastTheEndOfTheTrack_IsKeptInsideTheScrollableRange", () => {
+    // The last grid points of a slider showing several slides can lie past where the browser can scroll to.
+    assert.equal(nearestRestingPoint(598, [0, 300, 600, 900], 599), 599);
+});
+
+test("NearestRestingPoint_NoPoints_IsNull", () => {
+    assert.equal(nearestRestingPoint(10, [], 400), null);
+});
+
+test("IsScrollTail_FreeStripBouncingBackToItsStart_IsTheTail", () => {
+    // iOS reports the bounce past the start as the distance beyond it; returning, a few px out and slow.
+    const position = Math.abs(-5);
+    assert.equal(isScrollTail(position, Math.abs(-6.5), nearestRestingPoint(position, restingPoints(false, [], 1010), 1010)), true);
+});
+
+test("IsScrollTail_FreeGlideStoppingMidTrack_IsNot", () => {
+    // Nowhere near either end: the free strip simply stops where it stops.
+    assert.equal(isScrollTail(600, 599, nearestRestingPoint(600, restingPoints(false, [0, 140, 560, 700], 1010), 1010)), false);
+});
+
+test("IsScrollTail_SlowGlideAFewPixelsShort_IsTheTail", () => {
+    // iOS, 350 ms after the lift: 7 px short and creeping a pixel per frame - it looks still, yet a touch now
+    // would go to the slider, not the nested scroller.
+    assert.equal(isScrollTail(399, 398, 406), true);
+    assert.equal(isScrollTail(405, 404, 406), true);
+});
+
+test("IsScrollTail_FlingPassingASnapPoint_IsNot", () => {
+    // Moving fast: on its way to another slide, not settling on this one.
+    assert.equal(isScrollTail(405.5, 380, 406), false);
+});
+
+test("IsScrollTail_StillVisiblyGliding_IsNot", () => {
+    // 16 px short and moving 3 px a frame: the user can see it move, and a step to the slide would show.
+    assert.equal(isScrollTail(390, 387, 406), false);
+    assert.equal(isScrollTail(396, 393, 406), false);
+});
+
+test("IsScrollTail_FirstScrollEventOrNoSnapPoint_IsNot", () => {
+    assert.equal(isScrollTail(405, null, 406), false);
+    assert.equal(isScrollTail(405, 404, null), false);
 });
 
 test("ChangedOptions_MemberThatMoved_IsTheOnlyOneReported", () => {

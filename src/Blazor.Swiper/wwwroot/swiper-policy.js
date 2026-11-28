@@ -354,6 +354,83 @@ export function isMoveTurnedDown({ enabled, allowSlideNext, allowSlidePrev, isTr
 }
 
 /**
+ * Whether a new autoHeight measurement has to wait for the slider's scroll to come to rest.
+ *
+ * A cssMode wrapper is the browser's own scroll container: the browser drives a swipe's drag, the glide after
+ * it and the scroll-snap that ends it. WebKit re-runs a running snap when the scroll container changes size,
+ * so a height written meanwhile - and Swiper announces the new slide halfway through the scroll - makes a
+ * released swipe on an iPhone fling past its slide and spring back, or come to rest between two slides.
+ * Measured on an iPhone 11 (iOS 26.2): the height written mid-scroll overshot every swipe, by up to 76px,
+ * and held until the scroll rested, none.
+ *
+ * The wrapper's own move is the exception: it writes the offset every frame with scroll-snap suspended,
+ * so the browser has no snap to re-run, and the track follows the slide the move is heading for.
+ */
+export function shouldHoldAutoHeight({ isCssMode, isScrolling, isHostMoveRunning }) {
+    return isCssMode && isScrolling && !isHostMoveRunning;
+}
+
+/**
+ * How close, in px, a released swipe's scroll has to be to where it comes to rest to count as its tail.
+ *
+ * On an iPhone 11 a swipe to the next slide is within 8 px about 350 ms after the finger lifts, creeping a pixel
+ * per frame - it looks still - and reaches the snap point only around 550 ms. A second swipe in between is quick,
+ * not unusual. Ending the scroll from 8 px is a step of at most that much in one frame, at the end of a glide.
+ */
+export const SCROLL_TAIL_DISTANCE_PX = 8;
+
+/**
+ * How far, in px, a released swipe's scroll may still move between two scroll events to count as its tail. A
+ * fling moves several times that per frame, so one passing a snap point is never taken for its tail.
+ */
+export const SCROLL_TAIL_STEP_PX = 2;
+
+/**
+ * Where a released swipe's scroll comes to rest: the snap points of a slider that snaps, or the two ends of the
+ * track of one that does not (free mode). A free slider stops anywhere in between, and only its ends - where a
+ * glide that runs into them bounces back - share the long tail the snap has.
+ */
+export function restingPoints(isSnapping, snapGrid, maxScroll) {
+    return isSnapping
+        ? snapGrid ?? []
+        : [0, maxScroll];
+}
+
+/**
+ * The resting point nearest to `position`, kept inside the scrollable range: the last points of a snap grid can
+ * lie past the end of the track, where the browser cannot scroll to.
+ */
+export function nearestRestingPoint(position, points, maxScroll) {
+    let nearest = null;
+    for (const point of points ?? []) {
+        const reachable = Math.min(Math.max(point, 0), Math.max(maxScroll, 0));
+        if (nearest === null || Math.abs(reachable - position) < Math.abs(nearest - position)) {
+            nearest = reachable;
+        }
+    }
+
+    return nearest;
+}
+
+/**
+ * Whether a released swipe's scroll has slowed into the tail it ends with at a resting point.
+ *
+ * iOS ends a scroll snap with a long deceleration tail, and a glide that runs into an end of the track with a
+ * bounce: the slider looks still, a few pixels short, yet keeps creeping for a while, and a touch in that time goes
+ * to the still-moving slider rather than to a scroller nested in its slide, or to the one it is nested in. Only
+ * that tail qualifies: near the resting point AND barely moving, so a fling that passes a snap point on its way to
+ * another one is left alone.
+ */
+export function isScrollTail(position, previousPosition, restingPoint) {
+    if (restingPoint === null || previousPosition === null) {
+        return false;
+    }
+
+    return Math.abs(restingPoint - position) <= SCROLL_TAIL_DISTANCE_PX &&
+        Math.abs(position - previousPosition) <= SCROLL_TAIL_STEP_PX;
+}
+
+/**
  * The inline `scroll-snap-type` to hand back when a cssMode move ends, given the one it found.
  *
  * Swiper writes "none" there itself, for a frame around every instant move of a virtual slider and for

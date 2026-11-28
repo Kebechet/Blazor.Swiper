@@ -24,6 +24,10 @@ import {
     isSwiperTakingOver,
     isWheelIgnoredBySwiper,
     isMoveTurnedDown,
+    shouldHoldAutoHeight,
+    restingPoints,
+    nearestRestingPoint,
+    isScrollTail,
     snapTypeToHandBack,
     isInitPhaseEvent,
     isInitOnlyParam,
@@ -48,6 +52,8 @@ function hostState(element) {
         anchorObserver: null,
         slideSetObserver: null,
         slideResizeObserver: null,
+        scrollRest: null,
+        releaseScrollTailEnd: null,
         endScrollMove: null,
         releaseWheelHook: null,
         dotNetRef: null,
@@ -131,6 +137,7 @@ export async function initialize(element, options, dotNetRef, subscribedEvents, 
 
     if (swiper) {
         attachIntendedIndexGuard(element, swiper);
+        attachScrollTailEnd(element, swiper);
 
         if (swiper.params.autoHeight) {
             attachLiveAutoHeight(element, swiper);
@@ -803,21 +810,41 @@ function attachLiveAutoHeight(element, swiper) {
 
     // Removing the container destroys this instance without the interop's destroy() ever running, so nothing
     // else disconnects these observers. Each callback stops them once the instance is no longer the live one -
-    // only these two, since the state may already hold a later instance's by then.
+    // only these, since the state may already hold a later instance's by then.
     let slideSetObserver = null;
     let slideResizeObserver = null;
+    let scrollRest = null;
     const stopObserving = () => {
         slideSetObserver?.disconnect();
         slideResizeObserver?.disconnect();
+        scrollRest?.stop();
     };
 
+    // A measurement that arrives while the browser scrolls a cssMode wrapper waits for the scroll to rest
+    // (shouldHoldAutoHeight), and is taken then.
+    let isHeightHeld = false;
     const updateHeight = () => {
         if (!isLiveSwiper(element, swiper)) {
             stopObserving();
             return;
         }
+        isHeightHeld = shouldHoldAutoHeight({
+            isCssMode: swiper.params.cssMode === true,
+            isScrolling: scrollRest.isScrolling,
+            isHostMoveRunning: !!state.endScrollMove
+        });
+        if (isHeightHeld) {
+            return;
+        }
         swiper.updateAutoHeight(0);
     };
+
+    scrollRest = trackScrollRest(swiper.wrapperEl, () => {
+        if (isHeightHeld) {
+            updateHeight();
+        }
+    });
+    state.scrollRest = scrollRest;
 
     const observeSlides = () => {
         if (!isLiveSwiper(element, swiper)) {
@@ -830,7 +857,7 @@ function attachLiveAutoHeight(element, swiper) {
         for (const slide of swiper.slides) {
             slideResizeObserver.observe(slide);
         }
-        swiper.updateAutoHeight(0);
+        updateHeight();
     };
 
     // A slide added or removed by the host is a new set to observe, and a new height to measure.
@@ -843,6 +870,135 @@ function attachLiveAutoHeight(element, swiper) {
     listen(element, "slideChange", updateHeight);
 
     observeSlides();
+}
+
+// --- the tail of a swipe's glide -----------------------------------------------------------------------
+
+// iOS ends the scroll snap of a released swipe with a long deceleration tail: from about 350 ms after the finger
+// lifts the slider looks still, a few pixels short of its slide, yet it keeps creeping until about 550 ms. A glide
+// that runs into an end of the track bounces back with the same tail, which is longer still for a free-mode slider.
+// A touch in that time goes to the still-moving slider rather than to the scroller nested in its slide or the one it
+// is nested in, so a quick second swipe meant for that scroller moves this slider instead. Measured on an iPhone 11
+// (iOS 26.2), with plain CSS scroll-snap just as with Swiper: a swipe 0.5-0.6 s after the one that changed the slide
+// never reached the nested scroller, nor one right after a free strip bounced back to its start reached the pager
+// around it - and both did once the tail was ended.
+//
+// Writing the resting point (restingPoints) ends the scroll at once, a step of at most SCROLL_TAIL_DISTANCE_PX.
+// Only the tail of a glide a finger started is ended (isScrollTail): not a fling passing a snap point, not a free
+// glide stopping mid-track, not a wheel or a trackpad, and not the wrapper's own move, which suspends scroll-snap
+// for its length.
+function attachScrollTailEnd(element, swiper) {
+    const state = hostState(element);
+    const wrapper = swiper.wrapperEl;
+    let isGliding = false;
+    let previousPosition = null;
+
+    // A touch event lists every finger on the screen: only the ones on this slider hold its glide back.
+    const isFingerOnSlider = (event) => Array.from(event.touches).some(touch => element.contains(touch.target));
+    const onTouchStart = () => {
+        isGliding = false;
+    };
+    const onTouchEnd = (event) => {
+        isGliding = !isFingerOnSlider(event);
+        previousPosition = null;
+    };
+    const onScrollEnd = () => {
+        isGliding = false;
+    };
+
+    const onScroll = () => {
+        if (!isLiveSwiper(element, swiper)) {
+            release();
+            return;
+        }
+
+        const isHorizontal = swiper.isHorizontal();
+        const position = Math.abs(isHorizontal ? wrapper.scrollLeft : wrapper.scrollTop);
+        const previous = previousPosition;
+        previousPosition = position;
+        if (!isGliding || !swiper.params.cssMode || state.endScrollMove) {
+            return;
+        }
+
+        const maxScroll = isHorizontal
+            ? wrapper.scrollWidth - wrapper.clientWidth
+            : wrapper.scrollHeight - wrapper.clientHeight;
+        // Free mode has no snap points (and Swiper holds snapping off for a scrollbar drag): only the ends of the track.
+        const isSnapping = getComputedStyle(wrapper).scrollSnapType !== "none";
+        const restingPoint = nearestRestingPoint(position, restingPoints(isSnapping, swiper.snapGrid, maxScroll), maxScroll);
+        if (!isScrollTail(position, previous, restingPoint)) {
+            return;
+        }
+
+        isGliding = false;
+        if (isHorizontal) {
+            wrapper.scrollLeft = swiper.rtlTranslate ? -restingPoint : restingPoint;
+        } else {
+            wrapper.scrollTop = restingPoint;
+        }
+    };
+
+    const options = { passive: true };
+    element.addEventListener("touchstart", onTouchStart, options);
+    element.addEventListener("touchend", onTouchEnd, options);
+    element.addEventListener("touchcancel", onTouchEnd, options);
+    wrapper.addEventListener("scroll", onScroll, options);
+    wrapper.addEventListener("scrollend", onScrollEnd, options);
+
+    const release = () => {
+        element.removeEventListener("touchstart", onTouchStart, options);
+        element.removeEventListener("touchend", onTouchEnd, options);
+        element.removeEventListener("touchcancel", onTouchEnd, options);
+        wrapper.removeEventListener("scroll", onScroll, options);
+        wrapper.removeEventListener("scrollend", onScrollEnd, options);
+    };
+    state.releaseScrollTailEnd = release;
+}
+
+// How long a scroll has to stay still to count as at rest where the browser has no `scrollend` (older
+// WebViews). Longer than the gaps between the scroll events of a glide or a snap.
+const SCROLL_REST_FALLBACK_MS = 150;
+
+// Whether the browser is scrolling `scroller`, and a call once that scroll has come to rest. A scroll runs from
+// its first scroll event to its scrollend, which the browser raises once the finger is up and the glide and the
+// snap are over - on an iPhone half a second after the finger lifts.
+function trackScrollRest(scroller, onRest) {
+    let isScrolling = false;
+    let fallbackTimer = null;
+    const hasScrollEnd = "onscrollend" in scroller;
+
+    const rest = () => {
+        clearTimeout(fallbackTimer);
+        if (!isScrolling) {
+            return;
+        }
+        isScrolling = false;
+        onRest();
+    };
+    const onScroll = () => {
+        isScrolling = true;
+        if (!hasScrollEnd) {
+            clearTimeout(fallbackTimer);
+            fallbackTimer = setTimeout(rest, SCROLL_REST_FALLBACK_MS);
+        }
+    };
+
+    const options = { passive: true };
+    scroller.addEventListener("scroll", onScroll, options);
+    if (hasScrollEnd) {
+        scroller.addEventListener("scrollend", rest, options);
+    }
+
+    return {
+        get isScrolling() {
+            return isScrolling;
+        },
+        stop() {
+            clearTimeout(fallbackTimer);
+            scroller.removeEventListener("scroll", onScroll, options);
+            scroller.removeEventListener("scrollend", rest, options);
+        }
+    };
 }
 
 // --- anchoring ---------------------------------------------------------------------------------------
@@ -1160,6 +1316,8 @@ export function destroy(element) {
         state.anchorObserver?.disconnect();
         state.slideSetObserver?.disconnect();
         state.slideResizeObserver?.disconnect();
+        state.scrollRest?.stop();
+        state.releaseScrollTailEnd?.();
         state.endScrollMove?.();
         state.releaseWheelHook?.();
 

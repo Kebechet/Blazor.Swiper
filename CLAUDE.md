@@ -185,6 +185,21 @@ that window, rather than writing the offset
 every frame and lands after the window anyway (`Resize_DuringAMove_EndsOnTheRequestedSlide`). The other
 `Resize_*` scenarios in `SwiperCssModeMoveTests` are the proof that a vendored bundle carries the fix.
 
+**A cssMode wrapper's size must not change while the browser scrolls it.** WebKit re-runs a running scroll snap
+when the scroll container is resized, and a released swipe then overshoots its slide and jumps back, or rests between
+two slides. That is why the live autoHeight holds a measurement until `scrollend` (`shouldHoldAutoHeight`) - Swiper
+announces `slideChange` halfway through the scroll, so measuring on it resized the wrapper mid-snap. Plain CSS
+scroll-snap with a height change 60 ms after the finger lifts does the same on an iPhone; bare Swiper with no height
+change does not. Desktop Chrome shows none of it, so the e2e test pins the timing rule, not the overshoot.
+
+**On iOS the end of a scroll is not when it looks still.** A snap creeps through its last pixels for ~200 ms, and a
+glide into an end of the track bounces back just as long (longer in free mode). Until it truly stops, a touch belongs
+to that scroller: a quick swipe meant for a nested scroller, or for the slider around it, moves this one instead -
+with plain CSS exactly as with Swiper, and the touch is not even dispatched to the page. `attachScrollTailEnd` writes
+the resting point once a finger's glide is within `SCROLL_TAIL_DISTANCE_PX` and moving at most `SCROLL_TAIL_STEP_PX`
+per event. Chrome's snap ends in one step, so only an iPhone can show it; the thresholds come from iPhone 11 traces
+(within 8 px from ~350 ms after the lift, at rest only ~550 ms).
+
 **The element can be gone before `initialize` runs.** A conditionally rendered pager can collapse on
 the very tap that scheduled it, and `await customElements.whenDefined(...)` widens the window
 further. Check `element` and `element.isConnected` on both sides of that await.
