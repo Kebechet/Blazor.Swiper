@@ -386,13 +386,51 @@ export const SCROLL_TAIL_DISTANCE_PX = 8;
 export const SCROLL_TAIL_STEP_PX = 2;
 
 /**
+ * Whether the scroll that follows a finger lifting is a glide this slider's finger started, worth watching for its
+ * tail: only when the finger actually scrolled this slider. A tap on a slide, a vertical page scroll that started on
+ * the slider, or a swipe on a slider nested in it (its touches bubble here too) leaves this one at rest - and a wheel
+ * or trackpad scroll after it must not be cut short as if it were a glide's tail.
+ */
+export function shouldWatchGlideTail(isFingerStillOnSlider, hasScrolledUnderFinger) {
+    return !isFingerStillOnSlider && hasScrolledUnderFinger;
+}
+
+/**
+ * The value of a computed `scroll-snap-align` for one axis. The property is written block axis first, inline axis
+ * second, and a single value stands for both.
+ */
+export function snapAlignOnAxis(computedAlign, isInlineAxis) {
+    const values = (computedAlign ?? "none").trim().split(/\s+/);
+    return isInlineAxis
+        ? values[values.length - 1]
+        : values[0];
+}
+
+/**
+ * Where the browser snaps to a slide, along the scroll axis, given its alignment, where the slide starts in the
+ * scroll container's content and how big it and the scrollport are. Null for a slide that does not snap.
+ */
+export function snapPosition(align, slideStart, slideSize, viewportSize) {
+    switch (align) {
+        case "start":
+            return slideStart;
+        case "center":
+            return slideStart + (slideSize / 2) - (viewportSize / 2);
+        case "end":
+            return slideStart + slideSize - viewportSize;
+        default:
+            return null;
+    }
+}
+
+/**
  * Where a released swipe's scroll comes to rest: the snap points of a slider that snaps, or the two ends of the
  * track of one that does not (free mode). A free slider stops anywhere in between, and only its ends - where a
  * glide that runs into them bounces back - share the long tail the snap has.
  */
-export function restingPoints(isSnapping, snapGrid, maxScroll) {
+export function restingPoints(isSnapping, snapPoints, maxScroll) {
     return isSnapping
-        ? snapGrid ?? []
+        ? (snapPoints ?? []).filter(x => x !== null)
         : [0, maxScroll];
 }
 

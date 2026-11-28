@@ -17,6 +17,9 @@ import {
     isWheelIgnoredBySwiper,
     isMoveTurnedDown,
     shouldHoldAutoHeight,
+    shouldWatchGlideTail,
+    snapAlignOnAxis,
+    snapPosition,
     restingPoints,
     nearestRestingPoint,
     isScrollTail,
@@ -412,8 +415,53 @@ test("ShouldHoldAutoHeight_TransformDrivenSlider_MeasuresAtOnce", () => {
     assert.equal(shouldHoldAutoHeight({ isCssMode: false, isScrolling: true, isHostMoveRunning: false }), false);
 });
 
+test("ShouldWatchGlideTail_FingerScrolledThisSliderAndLifted_Watches", () => {
+    assert.equal(shouldWatchGlideTail(false, true), true);
+});
+
+test("ShouldWatchGlideTail_TapOrScrollElsewhere_DoesNot", () => {
+    // A tap, a vertical page scroll or a swipe on a nested slider left this one at rest: a wheel scroll after it
+    // must not be cut short as a glide's tail.
+    assert.equal(shouldWatchGlideTail(false, false), false);
+});
+
+test("ShouldWatchGlideTail_AnotherFingerStillOnTheSlider_DoesNot", () => {
+    assert.equal(shouldWatchGlideTail(true, true), false);
+});
+
+test("SnapAlignOnAxis_TwoValues_InlineIsTheSecond", () => {
+    assert.equal(snapAlignOnAxis("start center", true), "center");
+    assert.equal(snapAlignOnAxis("start center", false), "start");
+});
+
+test("SnapAlignOnAxis_OneValue_StandsForBothAxes", () => {
+    assert.equal(snapAlignOnAxis("center", true), "center");
+    assert.equal(snapAlignOnAxis("none", false), "none");
+});
+
+test("SnapPosition_StartAligned_IsTheSlidesStart", () => {
+    // slidesOffsetBefore is a margin on the first slide, so it is already in where each slide starts.
+    assert.equal(snapPosition("start", 412, 382, 382), 412);
+});
+
+test("SnapPosition_CenterAligned_PutsTheSlidesCenterInTheMiddle", () => {
+    assert.equal(snapPosition("center", 300, 200, 400), 200);
+});
+
+test("SnapPosition_EndAligned_PutsTheSlidesEndAtTheScrollportsEnd", () => {
+    assert.equal(snapPosition("end", 300, 200, 400), 100);
+});
+
+test("SnapPosition_SlideThatDoesNotSnap_IsNull", () => {
+    assert.equal(snapPosition("none", 300, 200, 400), null);
+});
+
 test("RestingPoints_SnappingSlider_AreItsSnapPoints", () => {
     assert.deepEqual(restingPoints(true, [0, 140, 280], 1010), [0, 140, 280]);
+});
+
+test("RestingPoints_SlidesThatDoNotSnap_AreLeftOut", () => {
+    assert.deepEqual(restingPoints(true, [0, null, 280], 1010), [0, 280]);
 });
 
 test("RestingPoints_FreeModeSlider_AreTheTwoEndsOfTheTrack", () => {
@@ -436,9 +484,13 @@ test("NearestRestingPoint_NoPoints_IsNull", () => {
 });
 
 test("IsScrollTail_FreeStripBouncingBackToItsStart_IsTheTail", () => {
-    // iOS reports the bounce past the start as the distance beyond it; returning, a few px out and slow.
-    const position = Math.abs(-5);
-    assert.equal(isScrollTail(position, Math.abs(-6.5), nearestRestingPoint(position, restingPoints(false, [], 1010), 1010)), true);
+    // A bounce past the start reads below zero; returning, a few px out and slow.
+    assert.equal(isScrollTail(-5, -6.5, nearestRestingPoint(-5, restingPoints(false, [], 1010), 1010)), true);
+});
+
+test("IsScrollTail_FastStepAcrossTheStart_IsNot", () => {
+    // Signed positions: a fling running 2 -> -2 into the bounce is a 4 px step, not a standstill.
+    assert.equal(isScrollTail(-2, 2, 0), false);
 });
 
 test("IsScrollTail_FreeGlideStoppingMidTrack_IsNot", () => {

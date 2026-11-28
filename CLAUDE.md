@@ -198,7 +198,12 @@ to that scroller: a quick swipe meant for a nested scroller, or for the slider a
 with plain CSS exactly as with Swiper, and the touch is not even dispatched to the page. `attachScrollTailEnd` writes
 the resting point once a finger's glide is within `SCROLL_TAIL_DISTANCE_PX` and moving at most `SCROLL_TAIL_STEP_PX`
 per event. Chrome's snap ends in one step, so only an iPhone can show it; the thresholds come from iPhone 11 traces
-(within 8 px from ~350 ms after the lift, at rest only ~550 ms).
+(within 8 px from ~350 ms after the lift, at rest only ~550 ms). Two traps it already hit: a tap, a vertical page scroll
+or a nested slider's swipe also ends with a touchend on this host, so only a glide that scrolled this wrapper under the
+finger is watched (`shouldWatchGlideTail`) - otherwise a wheel scroll after a tap got its start cut off. And Swiper's
+`snapGrid` is not where the browser snaps in cssMode: `slidesOffsetBefore` is a margin on the first slide,
+`centeredSlides` centers differently and `slidesPerGroup` lists only group starts while every slide snaps. The resting
+points are read from the slides' boxes and computed `scroll-snap-align` instead (`browserSnapPoints`).
 
 **The element can be gone before `initialize` runs.** A conditionally rendered pager can collapse on
 the very tap that scheduled it, and `await customElements.whenDefined(...)` widens the window

@@ -43,13 +43,15 @@ public sealed class SwiperCssModeAutoHeightTests(DemoFixture fixture, ITestOutpu
         const offsetOf = (index) => host.swiper.slides[index].offsetLeft;
         await wait(300);
 
-        // Every frame of a browser-driven scroll to `index`, until the slider has rested for half a second.
+        // Every frame of a browser-driven scroll to `index`, until the slider has rested for half a second - or for
+        // at most 4 s, so a scroll that never arrives fails on its recorded frames rather than on the test timeout.
         const scrollAndRecord = async (index) => {
             const frames = [];
             const target = offsetOf(index);
             wrapper.scrollTo({ left: target, behavior: 'smooth' });
+            const deadline = performance.now() + 4000;
             let restingSince = null;
-            while (restingSince === null || performance.now() - restingSince < 500) {
+            while ((restingSince === null || performance.now() - restingSince < 500) && performance.now() < deadline) {
                 await frame();
                 const scrollLeft = Math.round(wrapper.scrollLeft);
                 frames.push({ scrollLeft, height: wrapper.offsetHeight });
@@ -60,10 +62,20 @@ public sealed class SwiperCssModeAutoHeightTests(DemoFixture fixture, ITestOutpu
         };
         """;
 
-    private async Task<JsonElement> EvaluateAsync(string scenario)
+    /// <summary>
+    /// Takes `scrollend` away before the slider is built, so the wrapper tells a scroll's rest by 150 ms without a
+    /// scroll event, as it does on WebViews that have no `scrollend`. Chrome raises `scrollend` after every frame of the
+    /// wrapper's own move, so only this path shows whether that move is exempt from the hold.
+    /// </summary>
+    private const string WithoutScrollEnd = "delete HTMLElement.prototype.onscrollend; delete Element.prototype.onscrollend;";
+
+    private async Task<JsonElement> EvaluateAsync(string scenario, bool hasScrollEnd)
     {
         await fixture.NavigateToStoryAsync(AnyStory);
-        var json = await fixture.Page.EvaluateAsync<string>($"async () => {{ {Harness} {scenario} }}");
+        var prelude = hasScrollEnd
+            ? string.Empty
+            : WithoutScrollEnd;
+        var json = await fixture.Page.EvaluateAsync<string>($"async () => {{ {prelude} {Harness} {scenario} }}");
         output.WriteLine(json);
         return JsonDocument.Parse(json).RootElement;
     }
@@ -88,21 +100,25 @@ public sealed class SwiperCssModeAutoHeightTests(DemoFixture fixture, ITestOutpu
             .GetInt32();
     }
 
-    [Fact]
-    public async Task BrowserScroll_ToATallerSlideAndBack_ChangesTheHeightOnlyOnceTheScrollRests()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BrowserScroll_ToATallerSlideAndBack_ChangesTheHeightOnlyOnceTheScrollRests(bool hasScrollEnd)
     {
         // Act - WebKit re-runs a running scroll snap when the scroll container changes size, and a swipe released
         // on an iPhone then flings past the slide and springs back, or comes to rest between two slides
         var result = await EvaluateAsync("""
             const toTallerSlide = await scrollAndRecord(1);
             const toShorterSlide = await scrollAndRecord(0);
+            const hasScrollEnd = 'onscrollend' in wrapper;
             stage.remove();
-            return JSON.stringify({ toTallerSlide, toShorterSlide });
-            """);
+            return JSON.stringify({ hasScrollEnd, toTallerSlide, toShorterSlide });
+            """, hasScrollEnd);
         var toTallerSlide = result.GetProperty("toTallerSlide");
         var toShorterSlide = result.GetProperty("toShorterSlide");
 
         // Assert - the height stays the slide's it left while the scroll runs, and is the new slide's once it rests
+        Assert.Equal(hasScrollEnd, result.GetProperty("hasScrollEnd").GetBoolean());
         Assert.True(HeightsWhileScrolling(toTallerSlide).Length > 3, $"The scroll was never seen moving: {toTallerSlide}");
         Assert.All(HeightsWhileScrolling(toTallerSlide), x => Assert.Equal(ShortSlideHeight, x));
         Assert.Equal(TallSlideHeight, FinalHeight(toTallerSlide));
@@ -111,12 +127,15 @@ public sealed class SwiperCssModeAutoHeightTests(DemoFixture fixture, ITestOutpu
         fixture.AssertNoJsErrors();
     }
 
-    [Fact]
-    public async Task HostMoveAndContentGrowingAtRest_FollowTheSlideHeightRightAway()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HostMoveAndContentGrowingAtRest_FollowTheSlideHeightRightAway(bool hasScrollEnd)
     {
         // Act - the wrapper's own move writes the offset with scroll-snap suspended, so the browser has no snap to
         // re-run, and a slider at rest has no scroll to disturb at all
         var result = await EvaluateAsync($$"""
+            const hasScrollEnd = 'onscrollend' in wrapper;
             interop.slideTo(host, 1, 300);
             await wait(150);
             const heightDuringHostMove = wrapper.offsetHeight;
@@ -129,10 +148,11 @@ public sealed class SwiperCssModeAutoHeightTests(DemoFixture fixture, ITestOutpu
             await frame();
             const heightAfterContentGrew = wrapper.offsetHeight;
             stage.remove();
-            return JSON.stringify({ heightDuringHostMove, heightAfterHostMove, heightAfterContentGrew });
-            """);
+            return JSON.stringify({ hasScrollEnd, heightDuringHostMove, heightAfterHostMove, heightAfterContentGrew });
+            """, hasScrollEnd);
 
         // Assert
+        Assert.Equal(hasScrollEnd, result.GetProperty("hasScrollEnd").GetBoolean());
         Assert.Equal(TallSlideHeight, result.GetProperty("heightDuringHostMove").GetInt32());
         Assert.Equal(TallSlideHeight, result.GetProperty("heightAfterHostMove").GetInt32());
         Assert.Equal(TallSlideHeight + 100, result.GetProperty("heightAfterContentGrew").GetInt32());

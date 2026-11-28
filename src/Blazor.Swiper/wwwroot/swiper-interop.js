@@ -25,9 +25,13 @@ import {
     isWheelIgnoredBySwiper,
     isMoveTurnedDown,
     shouldHoldAutoHeight,
+    shouldWatchGlideTail,
+    snapAlignOnAxis,
+    snapPosition,
     restingPoints,
     nearestRestingPoint,
     isScrollTail,
+    SCROLL_TAIL_STEP_PX,
     snapTypeToHandBack,
     isInitPhaseEvent,
     isInitOnlyParam,
@@ -845,6 +849,9 @@ function attachLiveAutoHeight(element, swiper) {
         }
     });
     state.scrollRest = scrollRest;
+    // A container leaving the DOM destroys its Swiper without the interop's destroy() running, and a wrapper that
+    // never scrolls again would never find out through the observers above.
+    swiper.on("destroy", scrollRest.stop);
 
     const observeSlides = () => {
         if (!isLiveSwiper(element, swiper)) {
@@ -890,33 +897,56 @@ function attachLiveAutoHeight(element, swiper) {
 function attachScrollTailEnd(element, swiper) {
     const state = hostState(element);
     const wrapper = swiper.wrapperEl;
+    let isFingerDown = false;
+    let hasScrolledUnderFinger = false;
     let isGliding = false;
     let previousPosition = null;
 
     // A touch event lists every finger on the screen: only the ones on this slider hold its glide back.
     const isFingerOnSlider = (event) => Array.from(event.touches).some(touch => element.contains(touch.target));
     const onTouchStart = () => {
+        if (!isFingerDown) {
+            hasScrolledUnderFinger = false;
+        }
+        isFingerDown = true;
         isGliding = false;
     };
     const onTouchEnd = (event) => {
-        isGliding = !isFingerOnSlider(event);
+        isFingerDown = isFingerOnSlider(event);
+        if (isFingerDown) {
+            return;
+        }
+        isGliding = shouldWatchGlideTail(isFingerDown, hasScrolledUnderFinger);
+        hasScrolledUnderFinger = false;
         previousPosition = null;
     };
-    const onScrollEnd = () => {
+    // The glide is over: nothing left to end. A wheel or trackpad scroll after it is never watched, since no finger
+    // scrolled this slider for it (shouldWatchGlideTail).
+    const stopWatching = () => {
         isGliding = false;
     };
 
     const onScroll = () => {
         if (!isLiveSwiper(element, swiper)) {
-            release();
+            removeListeners();
             return;
+        }
+        if (isFingerDown) {
+            hasScrolledUnderFinger = true;
         }
 
         const isHorizontal = swiper.isHorizontal();
-        const position = Math.abs(isHorizontal ? wrapper.scrollLeft : wrapper.scrollTop);
+        const isRtl = isHorizontal && swiper.rtlTranslate;
+        // Signed, along the slider's own direction: a bounce past the start reads below zero, so a step across the
+        // start still measures as one.
+        const position = scrollPositionOf(wrapper, isHorizontal, isRtl);
         const previous = previousPosition;
         previousPosition = position;
         if (!isGliding || !swiper.params.cssMode || state.endScrollMove) {
+            return;
+        }
+        // Still flinging: nowhere near the tail, and not worth measuring the slides for.
+        if (previous === null || Math.abs(position - previous) > SCROLL_TAIL_STEP_PX) {
             return;
         }
 
@@ -925,14 +955,17 @@ function attachScrollTailEnd(element, swiper) {
             : wrapper.scrollHeight - wrapper.clientHeight;
         // Free mode has no snap points (and Swiper holds snapping off for a scrollbar drag): only the ends of the track.
         const isSnapping = getComputedStyle(wrapper).scrollSnapType !== "none";
-        const restingPoint = nearestRestingPoint(position, restingPoints(isSnapping, swiper.snapGrid, maxScroll), maxScroll);
+        const snapPoints = isSnapping
+            ? browserSnapPoints(swiper, wrapper, isHorizontal, isRtl, position)
+            : [];
+        const restingPoint = nearestRestingPoint(position, restingPoints(isSnapping, snapPoints, maxScroll), maxScroll);
         if (!isScrollTail(position, previous, restingPoint)) {
             return;
         }
 
         isGliding = false;
         if (isHorizontal) {
-            wrapper.scrollLeft = swiper.rtlTranslate ? -restingPoint : restingPoint;
+            wrapper.scrollLeft = isRtl ? -restingPoint : restingPoint;
         } else {
             wrapper.scrollTop = restingPoint;
         }
@@ -943,16 +976,60 @@ function attachScrollTailEnd(element, swiper) {
     element.addEventListener("touchend", onTouchEnd, options);
     element.addEventListener("touchcancel", onTouchEnd, options);
     wrapper.addEventListener("scroll", onScroll, options);
-    wrapper.addEventListener("scrollend", onScrollEnd, options);
+    wrapper.addEventListener("scrollend", stopWatching, options);
 
-    const release = () => {
+    const removeListeners = () => {
         element.removeEventListener("touchstart", onTouchStart, options);
         element.removeEventListener("touchend", onTouchEnd, options);
         element.removeEventListener("touchcancel", onTouchEnd, options);
         wrapper.removeEventListener("scroll", onScroll, options);
-        wrapper.removeEventListener("scrollend", onScrollEnd, options);
+        wrapper.removeEventListener("scrollend", stopWatching, options);
     };
-    state.releaseScrollTailEnd = release;
+    // A container leaving the DOM destroys its Swiper without destroy() below ever running. The handler must not take
+    // itself off the event: Swiper is walking its handler list while it runs.
+    swiper.on("destroy", removeListeners);
+    state.releaseScrollTailEnd = () => {
+        swiper.off("destroy", removeListeners);
+        removeListeners();
+    };
+}
+
+// The scroll offset of a cssMode wrapper along its slider's direction, measured from the start of the track: a right
+// to left slider's scrollLeft runs negative, and so does iOS's bounce past the start.
+function scrollPositionOf(wrapper, isHorizontal, isRtl) {
+    if (!isHorizontal) {
+        return wrapper.scrollTop;
+    }
+
+    return isRtl
+        ? -wrapper.scrollLeft
+        : wrapper.scrollLeft;
+}
+
+// Where the browser snaps the slider to, in the same coordinates as scrollPositionOf: each slide's box placed by its
+// computed scroll-snap-align. Swiper's snapGrid is not that - it leaves out slidesOffsetBefore (a margin on the first
+// slide), centers differently with centeredSlides, and lists only group starts with slidesPerGroup, while the browser
+// snaps to every slide.
+function browserSnapPoints(swiper, wrapper, isHorizontal, isRtl, position) {
+    const wrapperRect = wrapper.getBoundingClientRect();
+    const viewportSize = isHorizontal
+        ? wrapper.clientWidth
+        : wrapper.clientHeight;
+    const contentStart = isHorizontal
+        ? (isRtl ? wrapperRect.left + wrapper.clientLeft + wrapper.clientWidth : wrapperRect.left + wrapper.clientLeft)
+        : wrapperRect.top + wrapper.clientTop;
+
+    return Array.from(swiper.slides, slide => {
+        const slideRect = slide.getBoundingClientRect();
+        const slideStart = isHorizontal
+            ? (isRtl ? contentStart - slideRect.right : slideRect.left - contentStart)
+            : slideRect.top - contentStart;
+        const slideSize = isHorizontal
+            ? slideRect.width
+            : slideRect.height;
+        const align = snapAlignOnAxis(getComputedStyle(slide).scrollSnapAlign, isHorizontal);
+        return snapPosition(align, slideStart + position, slideSize, viewportSize);
+    });
 }
 
 // How long a scroll has to stay still to count as at rest where the browser has no `scrollend` (older
