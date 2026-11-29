@@ -379,14 +379,26 @@ test("IsMoveTurnedDown_DisabledOrMidTransition_IsTurnedDownEitherWay", () => {
     assert.equal(isMoveTurnedDown({ ...unlocked, isTransitionLocked: true }, 3, 1), true);
 });
 
-test("AutoHeightSpeed_SliderSwiperMovesItself_IsNoSpeedSoTheSlideTransitionIsLeftAlone", () => {
-    // updateAutoHeight(0) would set the track's transition duration to 0 and land the slider on its slide at once.
-    assert.equal(autoHeightSpeed(false), undefined);
+test("AutoHeightSpeed_SlideChange_IsNoSpeedSoTheMoveItBelongsToKeepsItsTransition", () => {
+    // Swiper raises slideChange before it starts the move and before it flags itself animating: a 0 here would be
+    // the duration the move starts with.
+    assert.equal(autoHeightSpeed({ isCssMode: false, isSlideChange: true, isAnimating: false }), undefined);
 });
 
-test("AutoHeightSpeed_CssModeSlider_IsZero", () => {
-    // The browser scrolls it: there is no transition to disturb, and the height must not ease in behind the scroll.
-    assert.equal(autoHeightSpeed(true), 0);
+test("AutoHeightSpeed_WhileAnimating_IsNoSpeedSoAMoveStartingInTheSameTaskKeepsItsTransition", () => {
+    // A slide set change observed in the task of a translateTo comes before the browser has started the translation.
+    assert.equal(autoHeightSpeed({ isCssMode: false, isSlideChange: false, isAnimating: true }), undefined);
+});
+
+test("AutoHeightSpeed_SlideResizingAtRest_IsZeroSoTheHeightLandsAtOnce", () => {
+    // Also after a translateTo with a speed, which leaves that speed on the track when it ends.
+    assert.equal(autoHeightSpeed({ isCssMode: false, isSlideChange: false, isAnimating: false }), 0);
+});
+
+test("AutoHeightSpeed_CssModeSlider_IsNoSpeed", () => {
+    // Swiper never puts a transition on a cssMode track; a number would only raise a setTransition event.
+    assert.equal(autoHeightSpeed({ isCssMode: true, isSlideChange: true, isAnimating: false }), undefined);
+    assert.equal(autoHeightSpeed({ isCssMode: true, isSlideChange: false, isAnimating: false }), undefined);
 });
 
 test("SnapTypeToHandBack_SwipersOwnNone_IsTheStylesheet", () => {

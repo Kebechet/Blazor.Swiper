@@ -812,13 +812,16 @@ function attachLiveAutoHeight(element, swiper) {
         slideResizeObserver?.disconnect();
     };
 
-    // Measured without a speed where Swiper moves the slider itself: the speed is also the slide transition's.
-    const updateHeight = () => {
+    const updateHeight = (isSlideChange) => {
         if (!isLiveSwiper(element, swiper)) {
             stopObserving();
             return;
         }
-        swiper.updateAutoHeight(autoHeightSpeed(swiper.params.cssMode === true));
+        swiper.updateAutoHeight(autoHeightSpeed({
+            isCssMode: Boolean(swiper.params.cssMode),
+            isSlideChange,
+            isAnimating: swiper.animating
+        }));
     };
 
     const observeSlides = () => {
@@ -827,12 +830,12 @@ function attachLiveAutoHeight(element, swiper) {
             return;
         }
         slideResizeObserver?.disconnect();
-        slideResizeObserver = new ResizeObserver(updateHeight);
+        slideResizeObserver = new ResizeObserver(() => updateHeight(false));
         state.slideResizeObserver = slideResizeObserver;
         for (const slide of swiper.slides) {
             slideResizeObserver.observe(slide);
         }
-        swiper.updateAutoHeight(autoHeightSpeed(swiper.params.cssMode === true));
+        updateHeight(false);
     };
 
     // A slide added or removed by the host is a new set to observe, and a new height to measure.
@@ -842,7 +845,7 @@ function attachLiveAutoHeight(element, swiper) {
 
     // The ResizeObserver reacts to a slide's size changing, not to a different slide becoming active - and
     // in cssMode Swiper's own transition-driven autoHeight never runs, since it has no transition events.
-    listen(element, "slideChange", updateHeight);
+    listen(element, "slideChange", () => updateHeight(true));
 
     observeSlides();
 }

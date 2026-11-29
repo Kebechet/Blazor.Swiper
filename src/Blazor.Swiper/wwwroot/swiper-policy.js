@@ -354,18 +354,26 @@ export function isMoveTurnedDown({ enabled, allowSlideNext, allowSlidePrev, isTr
 }
 
 /**
- * The speed to hand Swiper's `updateAutoHeight` when the wrapper re-measures the track.
+ * The speed to hand Swiper's `updateAutoHeight` when the wrapper re-measures the track, or undefined for none.
  *
- * Swiper sets the track's transition duration to that speed, so any number given to a slider Swiper moves itself
- * re-times the slide transition in flight - and 0 lands the slider on its slide at once, with no slide to be seen.
- * Such a slider is measured with no speed at all, which leaves its transition alone; the height then eases in
- * with the move, as Swiper's own autoHeight does. A cssMode track is scrolled by the browser and has no transition
- * to disturb, and 0 keeps its height from easing in behind the scroll.
+ * Swiper makes a number the track's transition duration, which in a slider Swiper moves itself is the slide
+ * transition's too.
+ * - A slide change is measured with no speed. Swiper raises it before it starts the move it belongs to and before it
+ *   flags itself animating, so a 0 there is the duration the move starts with: the slider lands on its slide at once,
+ *   `transitionend` never fires and Swiper stays animating until the next touch.
+ * - While Swiper is animating: no speed either. A slide set change observed in the same task as a `translateTo` is
+ *   measured before the browser has started the translation, so its speed would be the duration the translation
+ *   starts with; later in a move a new height simply eases in with it.
+ * - A slide resizing at rest: 0, so the height lands at once. The track may still carry an old duration there - a
+ *   `translateTo` with a speed leaves it behind when it ends.
+ * - cssMode: no speed. Swiper never puts a transition on a track the browser scrolls, and a number would only raise a
+ *   `setTransition` event, which the controller module hands on to the sliders it controls.
  */
-export function autoHeightSpeed(isCssMode) {
-    return isCssMode
-        ? 0
-        : undefined;
+export function autoHeightSpeed({ isCssMode, isSlideChange, isAnimating }) {
+    if (isCssMode || isSlideChange || isAnimating) {
+        return undefined;
+    }
+    return 0;
 }
 
 /**
