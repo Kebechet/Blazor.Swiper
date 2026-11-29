@@ -354,6 +354,29 @@ export function isMoveTurnedDown({ enabled, allowSlideNext, allowSlidePrev, isTr
 }
 
 /**
+ * The speed to hand Swiper's `updateAutoHeight` when the wrapper re-measures the track, or undefined for none.
+ *
+ * Swiper makes a number the track's transition duration, which in a slider Swiper moves itself is the slide
+ * transition's too.
+ * - A slide change is measured with no speed. Swiper raises it before it starts the move it belongs to and before it
+ *   flags itself animating, so a 0 there is the duration the move starts with: the slider lands on its slide at once,
+ *   `transitionend` never fires and Swiper stays animating until the next touch.
+ * - While Swiper is animating: no speed either. A slide set change observed in the same task as a `translateTo` is
+ *   measured before the browser has started the translation, so its speed would be the duration the translation
+ *   starts with; later in a move a new height simply eases in with it.
+ * - A slide resizing at rest: 0, so the height lands at once. The track may still carry an old duration there - a
+ *   `translateTo` with a speed leaves it behind when it ends.
+ * - cssMode: no speed. Swiper never puts a transition on a track the browser scrolls, and a number would only raise a
+ *   `setTransition` event, which the controller module hands on to the sliders it controls.
+ */
+export function autoHeightSpeed({ isCssMode, isSlideChange, isAnimating }) {
+    if (isCssMode || isSlideChange || isAnimating) {
+        return undefined;
+    }
+    return 0;
+}
+
+/**
  * The inline `scroll-snap-type` to hand back when a cssMode move ends, given the one it found.
  *
  * Swiper writes "none" there itself, for a frame around every instant move of a virtual slider and for

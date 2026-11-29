@@ -315,6 +315,8 @@ public sealed class SwiperOptionsTests(DemoFixture fixture)
         var firstHeight = await fixture.ReadSwiperAsync<double>("auto-height-swiper", "s.wrapperEl.offsetHeight");
         await SwipeHelper.SwipeLeftAsync(fixture.Page, canvas.GetByTestId("auto-height-swiper"));
         await StoryState.WaitForAsync(canvas, "auto-height-state", s => StoryState.Int(s, "activeIndex") == 1, "the slider to advance");
+        // The height eases in with the move, so it is read once the slider has arrived.
+        await fixture.Page.WaitForFunctionAsync("() => !document.querySelector('[data-testid=\"auto-height-swiper\"]').swiper.animating");
 
         // Assert - the second slide is taller, so the track has to have grown.
         var secondHeight = await fixture.ReadSwiperAsync<double>("auto-height-swiper", "s.wrapperEl.offsetHeight");
