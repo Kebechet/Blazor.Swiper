@@ -354,6 +354,21 @@ export function isMoveTurnedDown({ enabled, allowSlideNext, allowSlidePrev, isTr
 }
 
 /**
+ * The speed to hand Swiper's `updateAutoHeight` when the wrapper re-measures the track.
+ *
+ * Swiper sets the track's transition duration to that speed, so any number given to a slider Swiper moves itself
+ * re-times the slide transition in flight - and 0 lands the slider on its slide at once, with no slide to be seen.
+ * Such a slider is measured with no speed at all, which leaves its transition alone; the height then eases in
+ * with the move, as Swiper's own autoHeight does. A cssMode track is scrolled by the browser and has no transition
+ * to disturb, and 0 keeps its height from easing in behind the scroll.
+ */
+export function autoHeightSpeed(isCssMode) {
+    return isCssMode
+        ? 0
+        : undefined;
+}
+
+/**
  * The inline `scroll-snap-type` to hand back when a cssMode move ends, given the one it found.
  *
  * Swiper writes "none" there itself, for a frame around every instant move of a virtual slider and for

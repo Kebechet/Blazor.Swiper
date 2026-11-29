@@ -16,6 +16,7 @@ import {
     isSwiperTakingOver,
     isWheelIgnoredBySwiper,
     isMoveTurnedDown,
+    autoHeightSpeed,
     snapTypeToHandBack,
     isInitPhaseEvent,
     isHighFrequencyEvent,
@@ -376,6 +377,16 @@ test("IsMoveTurnedDown_DisabledOrMidTransition_IsTurnedDownEitherWay", () => {
     assert.equal(isMoveTurnedDown({ ...unlocked, enabled: false }, 1, 3), true);
     assert.equal(isMoveTurnedDown({ ...unlocked, enabled: false }, 2, 2), true);
     assert.equal(isMoveTurnedDown({ ...unlocked, isTransitionLocked: true }, 3, 1), true);
+});
+
+test("AutoHeightSpeed_SliderSwiperMovesItself_IsNoSpeedSoTheSlideTransitionIsLeftAlone", () => {
+    // updateAutoHeight(0) would set the track's transition duration to 0 and land the slider on its slide at once.
+    assert.equal(autoHeightSpeed(false), undefined);
+});
+
+test("AutoHeightSpeed_CssModeSlider_IsZero", () => {
+    // The browser scrolls it: there is no transition to disturb, and the height must not ease in behind the scroll.
+    assert.equal(autoHeightSpeed(true), 0);
 });
 
 test("SnapTypeToHandBack_SwipersOwnNone_IsTheStylesheet", () => {
